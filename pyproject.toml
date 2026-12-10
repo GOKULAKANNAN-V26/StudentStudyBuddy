@@ -1,0 +1,27 @@
+[project]
+name = "ai-rag"
+version = "0.1.0"
+description = "Session-isolated multi-document RAG study assistant"
+readme = "README.md"
+authors = [
+    { name = "GOKULAKANNAN-V26", email = "gokula9611@gmail.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "dotenv>=0.9.9",
+    "langchain-google-genai>=4.6.0",
+    "langchain-text-splitters>=1.2.0",
+    "langchain>=1.5.3",
+    "numpy>=2.4.6",
+    "pypdf>=5.0.0",
+    "python-docx>=1.2.0",
+    "requests>=2.34.2",
+    "streamlit>=1.68.0",
+]
+
+[project.scripts]
+ai-rag = "ai_rag:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
