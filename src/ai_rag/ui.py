@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from time import monotonic
 from typing import Any
 from uuid import uuid4
 
@@ -15,6 +16,7 @@ from langchain_google_genai.chat_models import (
 from ai_rag.filereader import PROJECT_ROOT
 from ai_rag.indexing import create_embeddings
 from ai_rag.study_library import (
+    clear_study_index,
     chunk_study_documents,
     index_chunks,
     load_study_vector_store,
@@ -26,6 +28,11 @@ from ai_rag.uploads import (
     SUPPORTED_FILE_TYPES,
     parse_uploaded_file,
     uploaded_document_id,
+)
+from ai_rag.upload_validation import (
+    get_upload_limits,
+    max_upload_size_megabytes,
+    validate_upload_batch,
 )
 
 load_dotenv(PROJECT_ROOT / ".env")
@@ -65,6 +72,7 @@ def _initialize_session_state() -> None:
 
 
 def _new_uploads(files: list[Any]) -> list[tuple[str, bytes, str]]:
+    validate_upload_batch(files)
     pending = []
     seen_upload_ids = set()
     for uploaded_file in files:
@@ -90,20 +98,29 @@ def _process_upload_batch(
         return 0, []
 
     document_embeddings = create_embeddings("RETRIEVAL_DOCUMENT")
-    document_store = (
-        InMemoryVectorStore.load(str(index_path), document_embeddings)
-        if index_path.is_file()
-        else InMemoryVectorStore(document_embeddings)
+    document_store = load_study_vector_store(
+        index_path,
+        "RETRIEVAL_DOCUMENT",
+        embeddings=document_embeddings,
     )
+    if document_store is None:
+        document_store = InMemoryVectorStore(document_embeddings)
     errors = []
     successful_count = 0
+    limits = get_upload_limits()
     with st.status("Preparing your study materials...", expanded=True) as status:
         for filename, content, document_id in uploads:
+            deadline = monotonic() + limits.max_processing_seconds
             st.session_state.attempted_upload_ids.add(document_id)
             progress = None
             file_error = None
             try:
-                documents = parse_uploaded_file(filename, content)
+                documents = parse_uploaded_file(
+                    filename,
+                    content,
+                    limits=limits,
+                    deadline=deadline,
+                )
                 chunks = chunk_study_documents(documents)
                 progress = st.progress(0, text=f"Indexing {filename}")
 
@@ -119,6 +136,7 @@ def _process_upload_batch(
                         document_store,
                         index_path,
                         progress_callback=report_progress,
+                        deadline=deadline,
                     )
                 except GoogleGenerativeAIError:
                     remove_document_chunks(document_store, document_id, index_path)
@@ -304,8 +322,7 @@ def _generate_response(
 
 
 def _clear_library(index_path: Path) -> None:
-    if index_path.is_file():
-        index_path.unlink()
+    clear_study_index(index_path)
     st.session_state.active_documents = []
     st.session_state.processed_upload_ids = set()
     st.session_state.attempted_upload_ids = set()
@@ -635,11 +652,18 @@ with st.sidebar:
         "Drop your files here or Browse",
         type=list(SUPPORTED_FILE_TYPES),
         accept_multiple_files=True,
-        max_upload_size=200,
+        max_upload_size=max_upload_size_megabytes(),
         key=f"study-upload-{st.session_state.upload_widget_version}",
-        help="PDF, DOCX, TXT, MD · Maximum 200 MB per file",
+        help=(
+            "PDF, DOCX, TXT, MD · "
+            f"Maximum {max_upload_size_megabytes()} MB per file"
+        ),
     )
-    pending_sidebar_uploads = _new_uploads(selected_files or [])
+    try:
+        pending_sidebar_uploads = _new_uploads(selected_files or [])
+    except ValueError as error:
+        pending_sidebar_uploads = []
+        st.error(str(error))
     if pending_sidebar_uploads and not api_key_configured:
         st.error("Set GOOGLE_API_KEY in .env to process study materials.")
     elif pending_sidebar_uploads:
@@ -795,7 +819,11 @@ st.caption("AI can make mistakes. Verify important information.")
 typed_prompt, attached_files = _chat_submission_parts(chat_submission)
 
 if attached_files:
-    pending_chat_uploads = _new_uploads(attached_files)
+    try:
+        pending_chat_uploads = _new_uploads(attached_files)
+    except ValueError as error:
+        pending_chat_uploads = []
+        st.error(str(error))
     if pending_chat_uploads and not api_key_configured:
         st.error("Set GOOGLE_API_KEY in .env to process attached study materials.")
     elif pending_chat_uploads:
@@ -822,6 +850,9 @@ st.session_state.chat_upload_errors = []
 if queued_prompt is not None:
     st.session_state.queued_chat_prompt = None
 prompt = selected_prompt or queued_prompt or typed_prompt
+
+if attached_files and not prompt:
+    st.rerun()
 
 if pending_regenerate_id:
     regenerate_index = next(
