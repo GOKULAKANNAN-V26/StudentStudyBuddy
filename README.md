@@ -25,6 +25,39 @@ Launch the interface:
 uv run streamlit run src/ai_rag/second_brain_app.py --server.address 127.0.0.1
 ```
 
+Run the local FastAPI service separately:
+
+```powershell
+uv run python -m ai_rag.api
+```
+
+The API listens on `127.0.0.1:8000` by default. `STUDY_API_PORT` can select
+another port, and `STUDY_API_HOST` is restricted to loopback addresses. Health
+checks are available at `GET /api/v1/health/live` and
+`GET /api/v1/health/ready`. The API also provides document listing, multipart
+upload, retrieval, and deletion at `GET`/`POST /api/v1/documents` and
+`GET`/`DELETE /api/v1/documents/{document_id}`. Upload files using the repeated
+`files` form field; supported formats are PDF, DOCX, TXT, and Markdown. The
+document API uses the configured local owner's existing personal workspace,
+applies the existing upload limits and content validation, and reports
+per-document processing status. Responses omit filesystem paths and internal
+storage metadata. Readiness checks the existing personal workspace database
+read-only; it does not create a database or initialize a workspace. The API has
+no authentication and must remain local-only.
+
+Conversation endpoints are available at `GET`/`POST /api/v1/conversations`,
+`GET`/`PATCH`/`DELETE /api/v1/conversations/{conversation_id}`, and
+`GET /api/v1/conversations/{conversation_id}/messages`. Stream a chat turn with
+`POST /api/v1/conversations/{conversation_id}/messages/stream`, sending
+`content` and an optional `academic_level`. The API reads history from SQLite
+and rejects client-supplied conversation history. Streaming uses server-sent
+events named `sources`, `delta`, `done`, and `error`; source events include
+filenames, available page numbers, citations, and excerpts. User messages are
+saved before generation; assistant messages are saved only after the answer
+stream completes. Event payloads use `sources: {sources: [...]}`,
+`delta: {text: ...}`, `done: {conversation_id, message_id}`, and
+`error: {code, message}`.
+
 Choose **School Student**, **College Student**, **Working Professional**, or
 **Research Fellow** in the sidebar to adapt the explanation. The Knowledge
 Library and chat composer accept study files. New documents are saved to the workspace,
